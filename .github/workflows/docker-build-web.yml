@@ -36,6 +36,13 @@ jobs:
         run: |
           echo "WEB_URL=http://localhost:3000" > .env
           echo "NEXT_PUBLIC_DOCKER_BUILD=true" >> .env
+          # Prerendering a few marketing pages builds the auth options, which
+          # construct the database client. The client is lazy, so a well-formed
+          # placeholder is enough to build; the real URL comes from the runtime
+          # environment.
+          echo "DATABASE_URL=mysql://build:build@127.0.0.1:3306/build" >> .env
+          echo "NEXTAUTH_SECRET=build-placeholder-not-used-at-runtime" >> .env
+          echo "DATABASE_ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000000" >> .env
 
       - name: Login to GitHub Container Registry
         uses: docker/login-action@v3
