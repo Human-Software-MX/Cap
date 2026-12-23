@@ -155,6 +155,141 @@ describe("edit transcript", () => {
 		}
 	});
 
+	it("recognizes Spanish hesitations without touching real Spanish words", () => {
+		for (const filler of [
+			"eh",
+			"ehh",
+			"Eeeh,",
+			"em",
+			"emm",
+			"ehm",
+			"mm",
+			"mmm",
+		]) {
+			expect(isFillerWord(filler), filler).toBe(true);
+		}
+
+		for (const word of [
+			"a",
+			"o",
+			"e",
+			"el",
+			"me",
+			"mente",
+			"esta",
+			"ahora",
+			"hermano",
+		]) {
+			expect(isFillerWord(word), word).toBe(false);
+		}
+	});
+
+	it("cuts 'este' when the speaker hesitates around it", () => {
+		const transcript = createEditTranscript(
+			{
+				language_code: "es",
+				words: [
+					{ text: "Entonces", start: 0, end: 400 },
+					{ text: "este", start: 420, end: 700 },
+					{ text: "vamos", start: 1_200, end: 1_500 },
+				],
+			},
+			2_000,
+		);
+
+		const plan = planFillerCuts(
+			transcript.words,
+			2_000,
+			transcript.languageCode,
+		);
+		expect(plan.fillerCount).toBe(1);
+		expect(plan.ranges).toHaveLength(1);
+	});
+
+	it("keeps 'este' when it opens a noun phrase", () => {
+		const transcript = createEditTranscript(
+			{
+				language_code: "es",
+				words: [
+					{ text: "Entonces", start: 0, end: 400 },
+					{ text: "este", start: 420, end: 620 },
+					{ text: "proyecto", start: 640, end: 1_000 },
+				],
+			},
+			2_000,
+		);
+
+		expect(
+			planFillerCuts(transcript.words, 2_000, transcript.languageCode),
+		).toEqual({ ranges: [], fillerCount: 0, skippedCount: 0 });
+	});
+
+	it("cuts a filler with a held vowel even without a pause", () => {
+		const transcript = createEditTranscript(
+			{
+				language_code: "es",
+				words: [
+					{ text: "Entonces", start: 0, end: 400 },
+					{ text: "esteee", start: 420, end: 900 },
+					{ text: "seguimos", start: 920, end: 1_400 },
+				],
+			},
+			2_000,
+		);
+
+		const plan = planFillerCuts(
+			transcript.words,
+			2_000,
+			transcript.languageCode,
+		);
+		expect(plan.fillerCount).toBe(1);
+		expect(plan.ranges).toHaveLength(1);
+	});
+
+	it("cuts 'o sea' as a single phrase", () => {
+		const transcript = createEditTranscript(
+			{
+				language_code: "es",
+				words: [
+					{ text: "Es", start: 0, end: 200 },
+					{ text: "rápido", start: 220, end: 600 },
+					{ text: "o", start: 1_000, end: 1_100 },
+					{ text: "sea", start: 1_110, end: 1_300 },
+					{ text: "funciona", start: 1_320, end: 1_800 },
+				],
+			},
+			2_500,
+		);
+
+		const plan = planFillerCuts(
+			transcript.words,
+			2_500,
+			transcript.languageCode,
+		);
+		expect(plan.fillerCount).toBe(1);
+		expect(plan.ranges).toHaveLength(1);
+		expect(plan.ranges[0]?.startMs).toBeLessThanOrEqual(1_000);
+		expect(plan.ranges[0]?.endMs).toBeGreaterThanOrEqual(1_300);
+	});
+
+	it("leaves Spanish discourse words alone in an English transcript", () => {
+		const transcript = createEditTranscript(
+			{
+				language_code: "en",
+				words: [
+					{ text: "Well", start: 0, end: 300 },
+					{ text: "bueno", start: 900, end: 1_200 },
+					{ text: "next", start: 1_600, end: 1_900 },
+				],
+			},
+			2_500,
+		);
+
+		expect(
+			planFillerCuts(transcript.words, 2_500, transcript.languageCode).ranges,
+		).toEqual([]);
+	});
+
 	it("normalizes forward and backward word selections", () => {
 		expect(normalizeTranscriptSelection(2, 5, 8)).toEqual({
 			startIndex: 2,

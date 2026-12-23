@@ -119,12 +119,203 @@ function isExactFillerToken(token: string) {
 		/^e+rm+$/.test(token) ||
 		token === "er" ||
 		/^a+h+$/.test(token) ||
-		/^h+m+$/.test(token)
+		/^h+m+$/.test(token) ||
+		// Spanish hesitations. These are not words in English or Spanish, so
+		// they are cut on sight like their English counterparts.
+		/^e+h+$/.test(token) ||
+		/^e+m+$/.test(token) ||
+		/^ehm+$/.test(token) ||
+		/^m{2,}$/.test(token)
 	);
 }
 
 export function isFillerWord(text: string) {
 	return isExactFillerToken(normalizeToken(text));
+}
+
+/**
+ * Spanish discourse fillers that are also ordinary words: "este" opens a noun
+ * phrase ("este proyecto"), "bueno" and "pues" carry meaning of their own.
+ * Removing every one of them would cut real speech, so they are only proposed
+ * when the speaker hesitates around them - the same evidence the desktop
+ * editor requires before it suggests a discourse filler.
+ */
+const SPANISH_DISCOURSE_WORDS = new Set([
+	"este",
+	"esto",
+	"pues",
+	"bueno",
+	"digo",
+]);
+
+const SPANISH_DISCOURSE_PHRASES: readonly (readonly string[])[] = [
+	["o", "sea"],
+];
+
+/** A pause this long next to a word is treated as hesitation evidence. */
+const DISCOURSE_PAUSE_MS = 300;
+
+export function isSpanishTranscript(languageCode: string | null | undefined) {
+	if (!languageCode) return true;
+	return languageCode.toLowerCase().startsWith("es");
+}
+
+/** "esteee", "bueeeno" - a letter held for three or more beats. */
+function isDrawnOut(token: string) {
+	return /(.)\1{2,}/.test(token);
+}
+
+/** "esteee" -> "este", so a held vowel still matches the word it stretches. */
+function collapseDrawnOut(token: string) {
+	return token.replace(/(.)\1{2,}/g, "$1");
+}
+
+function discourseToken(token: string) {
+	if (SPANISH_DISCOURSE_WORDS.has(token)) return token;
+	const collapsed = collapseDrawnOut(token);
+	return SPANISH_DISCOURSE_WORDS.has(collapsed) ? collapsed : null;
+}
+
+function gapBefore(words: readonly EditTranscriptWord[], index: number) {
+	const word = words[index];
+	const previous = words[index - 1];
+	if (!word || !previous) return 0;
+	return word.startMs - previous.endMs;
+}
+
+function gapAfter(words: readonly EditTranscriptWord[], index: number) {
+	const word = words[index];
+	const next = words[index + 1];
+	if (!word || !next) return 0;
+	return next.startMs - word.endMs;
+}
+
+function isHesitationNeighbour(
+	words: readonly EditTranscriptWord[],
+	index: number,
+) {
+	const word = words[index];
+	return word !== undefined && isFillerWord(word.text);
+}
+
+/**
+ * A discourse filler needs evidence: a pause on either side, a held vowel, a
+ * neighbouring hesitation ("este, eh, entonces") or the same word repeated.
+ * The start and end of the transcript are NOT treated as pauses, so a sentence
+ * that simply opens with "Este proyecto" keeps its first word.
+ */
+function hasHesitationEvidence(
+	words: readonly EditTranscriptWord[],
+	startIndex: number,
+	endIndex: number,
+) {
+	if (
+		gapBefore(words, startIndex) >= DISCOURSE_PAUSE_MS ||
+		gapAfter(words, endIndex) >= DISCOURSE_PAUSE_MS
+	) {
+		return true;
+	}
+	if (
+		isHesitationNeighbour(words, startIndex - 1) ||
+		isHesitationNeighbour(words, endIndex + 1)
+	) {
+		return true;
+	}
+	const first = words[startIndex];
+	const last = words[endIndex];
+	if (!first || !last) return false;
+	if (isDrawnOut(normalizeToken(first.text))) return true;
+	const previous = words[startIndex - 1];
+	const next = words[endIndex + 1];
+	const firstToken = normalizeToken(first.text);
+	return (
+		(previous !== undefined && normalizeToken(previous.text) === firstToken) ||
+		(next !== undefined &&
+			normalizeToken(next.text) === normalizeToken(last.text))
+	);
+}
+
+function matchSpanishPhrase(
+	words: readonly EditTranscriptWord[],
+	index: number,
+) {
+	for (const phrase of SPANISH_DISCOURSE_PHRASES) {
+		if (index + phrase.length > words.length) continue;
+		const matches = phrase.every((token, offset) => {
+			const word = words[index + offset];
+			return word !== undefined && normalizeToken(word.text) === token;
+		});
+		if (matches) return index + phrase.length - 1;
+	}
+	return null;
+}
+
+export type FillerSpan = { startIndex: number; endIndex: number };
+
+/**
+ * Every filler in the transcript, as index ranges. Hesitations are single
+ * words; Spanish discourse fillers can span two ("o sea").
+ */
+export function findFillerSpans(
+	words: readonly EditTranscriptWord[],
+	languageCode?: string | null,
+): FillerSpan[] {
+	const spans: FillerSpan[] = [];
+	const spanish = isSpanishTranscript(languageCode);
+	let index = 0;
+
+	while (index < words.length) {
+		const word = words[index];
+		if (!word) {
+			index++;
+			continue;
+		}
+
+		if (isFillerWord(word.text)) {
+			spans.push({ startIndex: index, endIndex: index });
+			index++;
+			continue;
+		}
+
+		if (spanish) {
+			const phraseEnd = matchSpanishPhrase(words, index);
+			if (
+				phraseEnd !== null &&
+				hasHesitationEvidence(words, index, phraseEnd)
+			) {
+				spans.push({ startIndex: index, endIndex: phraseEnd });
+				index = phraseEnd + 1;
+				continue;
+			}
+			if (
+				discourseToken(normalizeToken(word.text)) !== null &&
+				hasHesitationEvidence(words, index, index)
+			) {
+				spans.push({ startIndex: index, endIndex: index });
+				index++;
+				continue;
+			}
+		}
+
+		index++;
+	}
+
+	return spans;
+}
+
+/** Ids of every word a filler cleanup would remove, for highlighting. */
+export function getFillerWordIds(
+	words: readonly EditTranscriptWord[],
+	languageCode?: string | null,
+) {
+	const ids = new Set<string>();
+	for (const span of findFillerSpans(words, languageCode)) {
+		for (let index = span.startIndex; index <= span.endIndex; index++) {
+			const word = words[index];
+			if (word) ids.add(word.id);
+		}
+	}
+	return ids;
 }
 
 export function createEditTranscript(
@@ -596,31 +787,39 @@ export function planTranscriptCut(
 export function planFillerCuts(
 	words: readonly EditTranscriptWord[],
 	durationMs: number,
+	languageCode?: string | null,
 ): FillerCutPlan {
 	const ranges: TranscriptCutPlan[] = [];
 	let skippedCount = 0;
 	let previousMaxEnd = 0;
 
+	const spanEnds = new Map<number, number>();
+	for (const span of findFillerSpans(words, languageCode)) {
+		spanEnds.set(span.startIndex, span.endIndex);
+	}
+
 	for (let index = 0; index < words.length; index++) {
 		const word = words[index];
 		if (!word) continue;
 
-		if (isFillerWord(word.text)) {
-			const nextWord = words[index + 1];
+		const spanEnd = spanEnds.get(index);
+		if (spanEnd !== undefined) {
+			const lastWord = words[spanEnd] ?? word;
+			const nextWord = words[spanEnd + 1];
 			const overlappingSpeech =
 				previousMaxEnd > word.startMs ||
-				(nextWord !== undefined && nextWord.startMs < word.endMs);
+				(nextWord !== undefined && nextWord.startMs < lastWord.endMs);
 
 			if (overlappingSpeech) {
 				skippedCount++;
 			} else {
 				const startPadding = getCutPadding(word.startMs - previousMaxEnd);
 				const endPadding = getCutPadding(
-					(nextWord?.startMs ?? durationMs) - word.endMs,
+					(nextWord?.startMs ?? durationMs) - lastWord.endMs,
 				);
 				ranges.push({
 					startMs: Math.max(0, word.startMs - startPadding),
-					endMs: Math.min(durationMs, word.endMs + endPadding),
+					endMs: Math.min(durationMs, lastWord.endMs + endPadding),
 					safe: true,
 					reason: null,
 				});

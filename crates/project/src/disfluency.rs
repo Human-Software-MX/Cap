@@ -1,5 +1,8 @@
 pub const HESITATION_FILLERS: &[&str] = &[
     "um", "umm", "uh", "uhh", "uhm", "er", "erm", "ah", "ahh", "eh", "hm", "hmm", "mm", "mmm",
+    // Spanish hesitations. They are not words in English or Spanish, so they
+    // are treated like "um" and "uh".
+    "em", "emm", "ehm",
 ];
 
 fn trim_word(text: &str) -> &str {
@@ -34,7 +37,8 @@ mod corpus_tests;
 #[cfg(test)]
 mod tests;
 
-const DRAWN_OUT_HESITATIONS: &[&str] = &["um", "uh", "uhm", "er", "erm", "ehm", "ah", "eh", "hm"];
+const DRAWN_OUT_HESITATIONS: &[&str] =
+    &["um", "uh", "uhm", "er", "erm", "ehm", "ah", "eh", "hm", "em"];
 
 /// "Ummmm", "uhhh", "errrm", "hmmmm" and "mmmm" collapse onto a listed form
 /// once repeated letters are squeezed. Backchannels such as "uh-huh" and
@@ -607,6 +611,16 @@ const SET_OFF_PHRASES: &[(&[&str], bool)] = &[
     (&["actually"], false),
     (&["literally"], false),
     (&["honestly"], false),
+    // Spanish discourse fillers. "este" and "esto" are also demonstratives
+    // ("este proyecto"), so like every phrase here they are only proposed with
+    // punctuation or a pause around them.
+    (&["o", "sea"], true),
+    (&["es", "decir"], true),
+    (&["sabes", "que"], true),
+    (&["este"], false),
+    (&["esto"], false),
+    (&["digo"], false),
+    (&["sabes"], false),
 ];
 
 const SENTENCE_OPENERS: &[&[&str]] = &[
@@ -616,6 +630,10 @@ const SENTENCE_OPENERS: &[&[&str]] = &[
     &["alright"],
     &["right"],
     &["well"],
+    // Spanish openers: "Bueno, entonces...", "Pues, vamos a ver".
+    &["bueno"],
+    &["pues"],
+    &["a", "ver"],
 ];
 
 fn so_is_degree_word(next: &Word) -> bool {
