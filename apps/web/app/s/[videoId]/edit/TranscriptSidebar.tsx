@@ -32,8 +32,8 @@ import {
 	type EditTranscriptGroup,
 	type EditTranscriptWord,
 	getDeletedTranscriptWordIds,
+	getFillerWordIds,
 	groupEditTranscriptWords,
-	isFillerWord,
 	normalizeTranscriptSelection,
 	planFillerCuts,
 	planTranscriptCut,
@@ -112,6 +112,7 @@ const TranscriptGroupRow = memo(function TranscriptGroupRow({
 	selectionStartIndex,
 	selectionEndIndex,
 	deletedWordIds,
+	fillerWordIds,
 	searchMatchSet,
 	previewFillers,
 	wordElementsRef,
@@ -125,6 +126,7 @@ const TranscriptGroupRow = memo(function TranscriptGroupRow({
 	selectionStartIndex: number;
 	selectionEndIndex: number;
 	deletedWordIds: ReadonlySet<string>;
+	fillerWordIds: ReadonlySet<string>;
 	searchMatchSet: ReadonlySet<number>;
 	previewFillers: boolean;
 	wordElementsRef: RefObject<Map<number, HTMLButtonElement>>;
@@ -166,7 +168,7 @@ const TranscriptGroupRow = memo(function TranscriptGroupRow({
 						const isSelectionEnd = isSelected && index === selectionEndIndex;
 						const isActive = activeWordIndex === index;
 						const isDeleted = deletedWordIds.has(word.id);
-						const isFiller = isFillerWord(word.text);
+						const isFiller = fillerWordIds.has(word.id);
 						const isSearchMatch = searchMatchSet.has(index);
 						const willRemoveAsFiller = previewFillers && isFiller && !isDeleted;
 
@@ -303,12 +305,19 @@ export function TranscriptSidebar({
 				: new Set<string>(),
 		[keepRanges, transcript],
 	);
+	const fillerWordIds = useMemo(
+		() =>
+			transcript
+				? getFillerWordIds(transcript.words, transcript.languageCode)
+				: new Set<string>(),
+		[transcript],
+	);
 	const availableFillerCount = useMemo(
 		() =>
 			transcript?.words.filter(
-				(word) => isFillerWord(word.text) && !deletedWordIds.has(word.id),
+				(word) => fillerWordIds.has(word.id) && !deletedWordIds.has(word.id),
 			).length ?? 0,
-		[deletedWordIds, transcript],
+		[deletedWordIds, fillerWordIds, transcript],
 	);
 	const searchMatches = useMemo(() => {
 		const query = deferredSearchQuery.trim().toLocaleLowerCase();
@@ -406,7 +415,11 @@ export function TranscriptSidebar({
 
 	const deleteFillers = useCallback(() => {
 		if (!transcript) return;
-		const plan = planFillerCuts(transcript.words, transcript.durationMs);
+		const plan = planFillerCuts(
+			transcript.words,
+			transcript.durationMs,
+			transcript.languageCode,
+		);
 		const activeRanges = plan.ranges.filter((range) =>
 			isTimeKept((range.startMs + range.endMs) / 2, keepRanges),
 		);
@@ -419,7 +432,7 @@ export function TranscriptSidebar({
 		let activeRangeIndex = 0;
 		let removedCount = 0;
 		for (const word of transcript.words) {
-			if (!isFillerWord(word.text) || deletedWordIds.has(word.id)) continue;
+			if (!fillerWordIds.has(word.id) || deletedWordIds.has(word.id)) continue;
 			const midpointMs = (word.startMs + word.endMs) / 2;
 			while (
 				activeRangeIndex < activeRanges.length &&
@@ -451,6 +464,7 @@ export function TranscriptSidebar({
 		availableFillerCount,
 		clearSelection,
 		deletedWordIds,
+		fillerWordIds,
 		keepRanges,
 		onDeleteRanges,
 		transcript,
@@ -764,6 +778,7 @@ export function TranscriptSidebar({
 										selectionEndIndex={groupSelectionEndIndex}
 										deletedWordIds={deletedWordIds}
 										searchMatchSet={searchMatchSet}
+										fillerWordIds={fillerWordIds}
 										previewFillers={previewFillers}
 										wordElementsRef={wordElementsRef}
 										onSeek={seekToWord}
