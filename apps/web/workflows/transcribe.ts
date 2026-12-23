@@ -29,6 +29,11 @@ import {
 	getAssemblyAITranscriptionOptions,
 } from "@/lib/assemblyai";
 import {
+	resolveWhisperConfig,
+	transcribeWithWhisper,
+	type WhisperConfig,
+} from "@/lib/whisper";
+import {
 	ENHANCED_AUDIO_CONTENT_TYPE,
 	ENHANCED_AUDIO_EXTENSION,
 	enhanceAudioFromUrl,
@@ -380,8 +385,10 @@ async function readOwnerAccess(
 async function validateVideo(videoId: string): Promise<VideoData> {
 	"use step";
 
-	if (!serverEnv().ASSEMBLY_API_KEY) {
-		throw new FatalError("Missing ASSEMBLY_API_KEY");
+	if (!transcriptionConfigured()) {
+		throw new FatalError(
+			"No transcription provider configured: set ASSEMBLY_API_KEY, or a Whisper endpoint (GROQ_API_KEY, OPENAI_API_KEY or WHISPER_API_URL)",
+		);
 	}
 
 	const query = await db()
@@ -455,8 +462,10 @@ async function validateEditTranscriptBackfill(
 ) {
 	"use step";
 
-	if (!serverEnv().ASSEMBLY_API_KEY) {
-		throw new FatalError("Missing ASSEMBLY_API_KEY");
+	if (!transcriptionConfigured()) {
+		throw new FatalError(
+			"No transcription provider configured: set ASSEMBLY_API_KEY, or a Whisper endpoint (GROQ_API_KEY, OPENAI_API_KEY or WHISPER_API_URL)",
+		);
 	}
 
 	const [video] = await db()
@@ -892,6 +901,75 @@ async function extractAudioFromSegmentsImpl(
 	}
 }
 
+/**
+ * Which provider transcribes. AssemblyAI stays the default when its key is
+ * set; Whisper covers the self-hosted setups that already have an OpenAI or
+ * Groq key. TRANSCRIPTION_PROVIDER forces one of them.
+ */
+function whisperProvider(): WhisperConfig | null {
+	const env = serverEnv();
+	const whisper = resolveWhisperConfig(env);
+
+	if (env.TRANSCRIPTION_PROVIDER === "whisper") return whisper;
+	if (env.TRANSCRIPTION_PROVIDER === "assemblyai") return null;
+
+	return env.ASSEMBLY_API_KEY ? null : whisper;
+}
+
+function transcriptionConfigured() {
+	return Boolean(serverEnv().ASSEMBLY_API_KEY) || whisperProvider() !== null;
+}
+
+/**
+ * One transcription pass, whichever provider is configured, in the shape the
+ * edit transcript reads. `audioDurationMs` is what the provider measured, used
+ * only when the video's own duration is unknown.
+ */
+async function transcribeAudioBuffer(
+	audioBuffer: Buffer,
+	language: AiGenerationLanguage,
+	label: string,
+): Promise<{
+	result: Parameters<typeof createEditTranscript>[0];
+	audioDurationMs: number;
+}> {
+	const whisper = whisperProvider();
+	if (whisper) {
+		const result = await transcribeWithWhisper(audioBuffer, language, whisper);
+		console.log(
+			`[transcribe] Whisper ${label} finished with model=${whisper.model}, words=${result.words?.length ?? 0}`,
+		);
+		return { result, audioDurationMs: 0 };
+	}
+
+	const client = createAssemblyAIClient();
+	const transcript = await client.transcripts.transcribe({
+		audio: audioBuffer,
+		...getAssemblyAITranscriptionOptions(language),
+		disfluencies: true,
+	});
+
+	console.log(
+		`[transcribe] AssemblyAI ${label} ${transcript.id} finished with status=${transcript.status}, model=${transcript.speech_model_used ?? "unknown"}`,
+	);
+
+	if (transcript.status === "error") {
+		const transcriptError = transcript.error ?? "Unknown error";
+		const message = `AssemblyAI transcription failed (id=${transcript.id}, language=${language}): ${transcriptError}`;
+
+		if (transcriptError.toLowerCase().includes("no spoken audio")) {
+			throw new FatalError(message);
+		}
+
+		throw new Error(message);
+	}
+
+	return {
+		result: transcript,
+		audioDurationMs: (transcript.audio_duration ?? 0) * 1000,
+	};
+}
+
 async function transcribeWithAssemblyAI(
 	audioUrl: string,
 	language: AiGenerationLanguage,
@@ -907,36 +985,16 @@ async function transcribeWithAssemblyAI(
 	}
 
 	const audioBuffer = Buffer.from(await audioResponse.arrayBuffer());
-	const client = createAssemblyAIClient();
-
-	const transcript = await client.transcripts.transcribe({
-		audio: audioBuffer,
-		...getAssemblyAITranscriptionOptions(language),
-		disfluencies: true,
-	});
-
-	console.log(
-		`[transcribe] AssemblyAI transcript ${transcript.id} finished with status=${transcript.status}, model=${transcript.speech_model_used ?? "unknown"}`,
+	const { result, audioDurationMs } = await transcribeAudioBuffer(
+		audioBuffer,
+		language,
+		"transcript",
 	);
 
-	if (transcript.status === "error") {
-		const transcriptError = transcript.error ?? "Unknown error";
-		const message = `AssemblyAI transcription failed (id=${transcript.id}, language=${language}): ${transcriptError}`;
-
-		if (transcriptError.toLowerCase().includes("no spoken audio")) {
-			throw new FatalError(message);
-		}
-
-		throw new Error(message);
-	}
-
-	// One paid pass produces both artifacts: the immutable word transcript (in
-	// the original media timeline) and the caption VTT derived from those words.
-	const durationMs =
-		videoDurationMs > 0
-			? videoDurationMs
-			: (transcript.audio_duration ?? 0) * 1000;
-	const editTranscript = createEditTranscript(transcript, durationMs);
+	// One pass produces both artifacts: the immutable word transcript (in the
+	// original media timeline) and the caption VTT derived from those words.
+	const durationMs = videoDurationMs > 0 ? videoDurationMs : audioDurationMs;
+	const editTranscript = createEditTranscript(result, durationMs);
 
 	return {
 		vtt: editTranscriptWordsToCaptionVtt(editTranscript.words),
@@ -958,28 +1016,15 @@ async function transcribeEditTranscriptWithAssemblyAI(
 	}
 
 	const audioBuffer = Buffer.from(await audioResponse.arrayBuffer());
-	const client = createAssemblyAIClient();
-	const transcript = await client.transcripts.transcribe({
-		audio: audioBuffer,
-		...getAssemblyAITranscriptionOptions("auto"),
-		disfluencies: true,
-	});
-
-	console.log(
-		`[transcribe] AssemblyAI editable transcript ${transcript.id} finished with status=${transcript.status}, model=${transcript.speech_model_used ?? "unknown"}`,
+	const { result, audioDurationMs } = await transcribeAudioBuffer(
+		audioBuffer,
+		"auto",
+		"editable transcript",
 	);
 
-	if (transcript.status === "error") {
-		throw new Error(
-			`AssemblyAI editable transcription failed (id=${transcript.id}): ${transcript.error ?? "Unknown error"}`,
-		);
-	}
-
 	const durationMs =
-		videoDurationSeconds > 0
-			? videoDurationSeconds * 1000
-			: (transcript.audio_duration ?? 0) * 1000;
-	return serializeEditTranscript(createEditTranscript(transcript, durationMs));
+		videoDurationSeconds > 0 ? videoDurationSeconds * 1000 : audioDurationMs;
+	return serializeEditTranscript(createEditTranscript(result, durationMs));
 }
 
 async function saveTranscription(

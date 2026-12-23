@@ -213,6 +213,22 @@ function createServerEnv() {
 
 			/// AI providers
 			ASSEMBLY_API_KEY: z.string().optional().describe("Audio transcription"),
+			TRANSCRIPTION_PROVIDER: z
+				.enum(["assemblyai", "whisper"])
+				.optional()
+				.describe("Audio transcription: pick the provider explicitly"),
+			WHISPER_API_URL: z
+				.string()
+				.optional()
+				.describe("Audio transcription: OpenAI-compatible Whisper endpoint"),
+			WHISPER_API_KEY: z
+				.string()
+				.optional()
+				.describe("Audio transcription: key for WHISPER_API_URL"),
+			WHISPER_MODEL: z
+				.string()
+				.optional()
+				.describe("Audio transcription: Whisper model name"),
 			ASSEMBLY_BASE_URL: z
 				.string()
 				.optional()

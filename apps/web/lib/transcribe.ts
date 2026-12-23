@@ -5,6 +5,7 @@ import type { User, Video } from "@cap/web-domain";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { start } from "workflow/api";
 import { isMediaProcessingSuspended } from "@/lib/media-processing-policy";
+import { isWhisperConfigured } from "@/lib/whisper";
 import { transcribeVideoWorkflow } from "@/workflows/transcribe";
 
 type TranscribeResult = {
@@ -47,7 +48,7 @@ export async function transcribeVideo(
 	aiGenerationEnabled = false,
 	options: TranscribeVideoOptions = {},
 ): Promise<TranscribeResult> {
-	if (!serverEnv().ASSEMBLY_API_KEY) {
+	if (!serverEnv().ASSEMBLY_API_KEY && !isWhisperConfigured()) {
 		return {
 			success: false,
 			message: "Missing necessary environment variables",
