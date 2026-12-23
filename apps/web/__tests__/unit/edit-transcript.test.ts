@@ -224,6 +224,28 @@ describe("edit transcript", () => {
 		).toEqual({ ranges: [], fillerCount: 0, skippedCount: 0 });
 	});
 
+	it("cuts a filler with a held vowel even without a pause", () => {
+		const transcript = createEditTranscript(
+			{
+				language_code: "es",
+				words: [
+					{ text: "Entonces", start: 0, end: 400 },
+					{ text: "esteee", start: 420, end: 900 },
+					{ text: "seguimos", start: 920, end: 1_400 },
+				],
+			},
+			2_000,
+		);
+
+		const plan = planFillerCuts(
+			transcript.words,
+			2_000,
+			transcript.languageCode,
+		);
+		expect(plan.fillerCount).toBe(1);
+		expect(plan.ranges).toHaveLength(1);
+	});
+
 	it("cuts 'o sea' as a single phrase", () => {
 		const transcript = createEditTranscript(
 			{

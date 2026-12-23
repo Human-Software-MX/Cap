@@ -165,6 +165,17 @@ function isDrawnOut(token: string) {
 	return /(.)\1{2,}/.test(token);
 }
 
+/** "esteee" -> "este", so a held vowel still matches the word it stretches. */
+function collapseDrawnOut(token: string) {
+	return token.replace(/(.)\1{2,}/g, "$1");
+}
+
+function discourseToken(token: string) {
+	if (SPANISH_DISCOURSE_WORDS.has(token)) return token;
+	const collapsed = collapseDrawnOut(token);
+	return SPANISH_DISCOURSE_WORDS.has(collapsed) ? collapsed : null;
+}
+
 function gapBefore(words: readonly EditTranscriptWord[], index: number) {
 	const word = words[index];
 	const previous = words[index - 1];
@@ -277,7 +288,7 @@ export function findFillerSpans(
 				continue;
 			}
 			if (
-				SPANISH_DISCOURSE_WORDS.has(normalizeToken(word.text)) &&
+				discourseToken(normalizeToken(word.text)) !== null &&
 				hasHesitationEvidence(words, index, index)
 			) {
 				spans.push({ startIndex: index, endIndex: index });
