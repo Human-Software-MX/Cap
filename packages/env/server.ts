@@ -213,9 +213,14 @@ function createServerEnv() {
 
 			/// AI providers
 			ASSEMBLY_API_KEY: z.string().optional().describe("Audio transcription"),
+			// Una cadena vacía es lo que deja una variable declarada y sin
+			// valor, que es como llega en una instalación existente: se lee como
+			// "sin elegir" en vez de tumbar el arranque.
 			TRANSCRIPTION_PROVIDER: z
-				.enum(["assemblyai", "whisper"])
-				.optional()
+				.preprocess(
+					(value) => (value === "" ? undefined : value),
+					z.enum(["assemblyai", "whisper"]).optional(),
+				)
 				.describe("Audio transcription: pick the provider explicitly"),
 			WHISPER_API_URL: z
 				.string()

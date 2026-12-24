@@ -24,6 +24,11 @@ sql() { sudo docker exec -i "$MYSQL_CONTAINER" sh -c 'mysql -ucap -p"$MYSQL_PASS
 sql_q() { echo "$1" | sql; }
 
 echo "== 1. colación pareja =="
+# El default de la BASE DE DATOS es lo que heredan las tablas nuevas; sin esto
+# las que creen las migraciones nacen con otra colación y sus llaves foráneas
+# contra las viejas fallan.
+sql_q "ALTER DATABASE cap CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+echo "   default de la base: $(echo 'select default_collation_name from information_schema.schemata where schema_name="cap";' | sql | tail -1)"
 antes=$(echo 'select count(distinct collation_name) from information_schema.columns where table_schema="cap" and collation_name is not null;' | sql | tail -1)
 {
   echo "SET FOREIGN_KEY_CHECKS=0;"
@@ -35,12 +40,16 @@ despues=$(echo 'select count(distinct collation_name) from information_schema.co
 echo "   colaciones distintas: $antes -> $despues"
 
 registrar() { # tag when  -> registra la migración como aplicada
+  # La marca es (hash, created_at): drizzle decide qué aplicar por la FECHA,
+  # no por el hash. La migración propia de enlaces rastreados ya está
+  # registrada con su fecha vieja, y sin una fila con la fecha nueva drizzle
+  # la volvería a ejecutar sobre tablas que ya existen.
   local tag=$1 when=$2
   local hash
   hash=$(sudo sha256sum "$MIGRATIONS/${tag}.sql" | cut -d" " -f1)
-  if [ "$(echo "select count(*) from __drizzle_migrations where hash='${hash}';" | sql | tail -1)" = "0" ]; then
+  if [ "$(echo "select count(*) from __drizzle_migrations where hash='${hash}' and created_at=${when};" | sql | tail -1)" = "0" ]; then
     sql_q "insert into __drizzle_migrations (hash, created_at) values ('${hash}', ${when});"
-    echo "   registrada: ${tag}"
+    echo "   registrada: ${tag} (fecha ${when})"
   else
     echo "   ya estaba: ${tag}"
   fi
@@ -57,14 +66,22 @@ for par in "0035_agent_api:1784393810560" "0036_premium_master_chief:17844024877
   fi
 done
 
-echo "== 3. enlaces rastreados: ya existen aquí, sólo se registra =="
-if [ "$(echo "show tables like 'video_share_links';" | sql | wc -l)" -gt 0 ]; then
-  registrar "0077_tracked_share_links" "$(sudo python3 -c "
-import json
-j = json.load(open('$MIGRATIONS/meta/_journal.json'))
-print(next(e['when'] for e in j['entries'] if e['tag'] == '0077_tracked_share_links'))")"
-else
-  echo "   no existen: las creará la migración al arrancar"
-fi
+echo "== 3. enlaces rastreados: tablas vacías, las recrea la migración =="
+# La migración propia se renumeró a 0077 para quedar después de las del
+# upstream, así que drizzle la ejecutará. Sus dos tablas ya existen aquí (las
+# creó la numeración vieja) y la función nunca se usó, así que se retiran y la
+# migración las vuelve a crear. Registrarla en su lugar NO sirve: drizzle
+# avanza por fecha, y una marca con la fecha nueva bloquearía todo lo anterior.
+for t in video_share_link_views video_share_links; do
+  if [ "$(echo "show tables like '$t';" | sql | wc -l)" -gt 0 ]; then
+    filas=$(echo "select count(*) from \`$t\`;" | sql | tail -1)
+    if [ "$filas" != "0" ]; then
+      echo "   ABORTA: $t tiene $filas filas; no se borra una tabla con datos" >&2
+      exit 1
+    fi
+    sql_q "SET FOREIGN_KEY_CHECKS=0; DROP TABLE \`$t\`; SET FOREIGN_KEY_CHECKS=1;"
+    echo "   retirada (vacía): $t"
+  fi
+done
 
 echo "== listo: $(echo 'select count(*) from __drizzle_migrations;' | sql | tail -1) migraciones registradas =="
