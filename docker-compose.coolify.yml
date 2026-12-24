@@ -3,6 +3,13 @@ name: cap
 services:
   cap-web:
     container_name: cap-web
+    labels:
+      caddy_0: https://cap.humansoftware.mx
+      caddy_0.encode: zstd gzip
+      caddy_0.handle_path: /*
+      caddy_0.handle_path.0_reverse_proxy: "{{upstreams 3000}}"
+      caddy_0.header: -Server
+      caddy_ingress_network: gvbhyc38c64jla4igcwij6gj
     image: cap-web:deploy-upgrade
     pull_policy: never
     restart: unless-stopped
@@ -46,6 +53,7 @@ services:
       start_period: 120s
     networks:
       - cap-network
+      - coolify-cap
 
   media-server:
     container_name: cap-media-server
@@ -127,5 +135,8 @@ volumes:
   cap-minio-data:
 
 networks:
+  coolify-cap:
+    name: gvbhyc38c64jla4igcwij6gj
+    external: true
   cap-network:
     driver: bridge
