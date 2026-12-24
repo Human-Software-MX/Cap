@@ -69,6 +69,7 @@ import { MoveItemsDialog } from "../MoveItemsDialog";
 import { PasswordDialog } from "../PasswordDialog";
 import { SettingsDialog } from "../SettingsDialog";
 import { SharingDialog } from "../SharingDialog";
+import { TrackedLinksDialog } from "../TrackedLinksDialog";
 import { CapCardAnalytics, capAnalyticsHref } from "./CapCardAnalytics";
 import { CapCardButton } from "./CapCardButton";
 import { CapCardContent } from "./CapCardContent";
@@ -199,6 +200,8 @@ export const CapCard = ({
 
 	const [isSharingDialogOpen, setIsSharingDialogOpen] = useState(false);
 	const [isPasswordDialogOpen, setIsPasswordDialogOpen] = useState(false);
+	const [isTrackedLinksDialogOpen, setIsTrackedLinksDialogOpen] =
+		useState(false);
 	const [isDropdownOpen, setIsDropdownOpen] = useState(false);
 	const [passwordProtected, setPasswordProtected] = useState(
 		cap.hasPassword || false,
@@ -447,6 +450,12 @@ export const CapCard = ({
 					}}
 				/>
 			)}
+			<TrackedLinksDialog
+				isOpen={isTrackedLinksDialogOpen}
+				onClose={() => setIsTrackedLinksDialogOpen(false)}
+				videoId={cap.id}
+				capName={cap.name}
+			/>
 			<fieldset
 				aria-label={cap.name}
 				draggable={dragEnabled}
@@ -719,6 +728,16 @@ export const CapCard = ({
 											</p>
 										</DropdownMenuItem>
 									)}
+									<DropdownMenuItem
+										onClick={(e) => {
+											e.stopPropagation();
+											setIsTrackedLinksDialogOpen(true);
+										}}
+										className="flex gap-2 items-center rounded-lg"
+									>
+										<FontAwesomeIcon className="size-3" icon={faLink} />
+										<p className="text-sm text-gray-12">Tracked links</p>
+									</DropdownMenuItem>
 									{onDelete && (
 										<DropdownMenuItem
 											onClick={(e) => {
