@@ -94,6 +94,12 @@ services:
 
   minio:
     container_name: cap-minio
+    labels:
+      caddy_0: https://s3.cap.humansoftware.mx
+      caddy_0.reverse_proxy: "{{upstreams 9000}}"
+      caddy_0.header: -Server
+      caddy_0.request_body.max_size: 5GB
+      caddy_ingress_network: gvbhyc38c64jla4igcwij6gj
     image: minio/minio:latest
     restart: unless-stopped
     command: server /data --console-address ":9001"
