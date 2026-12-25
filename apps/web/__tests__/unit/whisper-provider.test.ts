@@ -51,6 +51,30 @@ describe("whisper provider", () => {
 		expect(resolveWhisperConfig(env({}))).toBeNull();
 	});
 
+	it("ignora las variables declaradas y vacías", () => {
+		// Así llegan en una instalación existente: definidas, sin valor. Si una
+		// cadena vacía cuenta como credencial, la petición sale sin autorización.
+		expect(
+			resolveWhisperConfig(
+				env({
+					WHISPER_API_KEY: "",
+					WHISPER_API_URL: "",
+					WHISPER_MODEL: "",
+					GROQ_API_KEY: "",
+					OPENAI_API_KEY: "sk-real",
+				}),
+			),
+		).toEqual({
+			baseUrl: "https://api.openai.com/v1",
+			apiKey: "sk-real",
+			model: "whisper-1",
+		});
+
+		expect(
+			resolveWhisperConfig(env({ WHISPER_API_KEY: "", OPENAI_API_KEY: "" })),
+		).toBeNull();
+	});
+
 	it("turns Whisper seconds into the milliseconds the editor cuts on", () => {
 		const result = whisperResponseToEditResult(
 			{

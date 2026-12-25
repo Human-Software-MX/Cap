@@ -50,35 +50,49 @@ export type WhisperConfig = {
 	model: string;
 };
 
+/**
+ * Una variable declarada y sin valor llega como cadena vacía, no como
+ * ausente. Tratarla como un valor dejaba la petición sin credencial y la
+ * transcripción respondía 401.
+ */
+function conValor(value: string | undefined | null) {
+	const texto = value?.trim();
+	return texto ? texto : undefined;
+}
+
 export function resolveWhisperConfig(
 	env: ReturnType<typeof serverEnv>,
 ): WhisperConfig | null {
-	const explicitKey = env.WHISPER_API_KEY ?? undefined;
+	const explicitKey = conValor(env.WHISPER_API_KEY);
+	const groqKey = conValor(env.GROQ_API_KEY);
+	const openaiKey = conValor(env.OPENAI_API_KEY);
+	const baseUrl = conValor(env.WHISPER_API_URL);
+	const model = conValor(env.WHISPER_MODEL);
 
-	if (env.WHISPER_API_URL) {
-		const apiKey = explicitKey ?? env.GROQ_API_KEY ?? env.OPENAI_API_KEY;
+	if (baseUrl) {
+		const apiKey = explicitKey ?? groqKey ?? openaiKey;
 		if (!apiKey) return null;
 		return {
-			baseUrl: env.WHISPER_API_URL.replace(/\/$/, ""),
+			baseUrl: baseUrl.replace(/\/$/, ""),
 			apiKey,
-			model: env.WHISPER_MODEL ?? DEFAULT_GROQ_MODEL,
+			model: model ?? DEFAULT_GROQ_MODEL,
 		};
 	}
 
 	// Groq first: it serves Whisper through the same API, cheaper and faster.
-	if (env.GROQ_API_KEY) {
+	if (groqKey) {
 		return {
 			baseUrl: GROQ_BASE_URL,
-			apiKey: explicitKey ?? env.GROQ_API_KEY,
-			model: env.WHISPER_MODEL ?? DEFAULT_GROQ_MODEL,
+			apiKey: explicitKey ?? groqKey,
+			model: model ?? DEFAULT_GROQ_MODEL,
 		};
 	}
 
-	if (env.OPENAI_API_KEY) {
+	if (openaiKey) {
 		return {
 			baseUrl: OPENAI_BASE_URL,
-			apiKey: explicitKey ?? env.OPENAI_API_KEY,
-			model: env.WHISPER_MODEL ?? DEFAULT_OPENAI_MODEL,
+			apiKey: explicitKey ?? openaiKey,
+			model: model ?? DEFAULT_OPENAI_MODEL,
 		};
 	}
 
