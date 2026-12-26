@@ -155,6 +155,41 @@ const SPANISH_DISCOURSE_PHRASES: readonly (readonly string[])[] = [
 /** A pause this long next to a word is treated as hesitation evidence. */
 const DISCOURSE_PAUSE_MS = 300;
 
+/**
+ * Punctuation is what separates a filler from the same word doing its job:
+ * "Y, este, en caso de" against "este listado". Transcripts that keep
+ * punctuation carry that signal even when the speaker leaves no measurable
+ * pause, which is the common case.
+ */
+function trailingPunctuation(text: string) {
+	return /[,.;:!?…]+$/.exec(text.trim())?.[0] ?? "";
+}
+
+function endsSentence(punctuation: string) {
+	return /[.!?…]/.test(punctuation);
+}
+
+function isSetOffByPunctuation(
+	words: readonly EditTranscriptWord[],
+	startIndex: number,
+	endIndex: number,
+) {
+	const first = words[startIndex];
+	const last = words[endIndex];
+	if (!first || !last) return false;
+
+	const previous = words[startIndex - 1];
+	const before = previous ? trailingPunctuation(previous.text) : "";
+	const after = trailingPunctuation(last.text);
+
+	// Set off on both sides: "es, bueno, digamos".
+	if (before.length > 0 && after.length > 0) return true;
+
+	// Opening a sentence and followed by a comma: "Bueno, hola a todos".
+	const opensSentence = startIndex === 0 || endsSentence(before);
+	return opensSentence && after === ",";
+}
+
 export function isSpanishTranscript(languageCode: string | null | undefined) {
 	if (!languageCode) return true;
 	return languageCode.toLowerCase().startsWith("es");
@@ -209,6 +244,8 @@ function hasHesitationEvidence(
 	startIndex: number,
 	endIndex: number,
 ) {
+	if (isSetOffByPunctuation(words, startIndex, endIndex)) return true;
+
 	if (
 		gapBefore(words, startIndex) >= DISCOURSE_PAUSE_MS ||
 		gapAfter(words, endIndex) >= DISCOURSE_PAUSE_MS

@@ -5,6 +5,7 @@ import {
 	editTranscriptWordsToCaptionVtt,
 	findActiveTranscriptWordIndex,
 	getDeletedTranscriptWordIds,
+	getFillerWordIds,
 	groupEditTranscriptWords,
 	isFillerWord,
 	normalizeTranscriptSelection,
@@ -244,6 +245,44 @@ describe("edit transcript", () => {
 		);
 		expect(plan.fillerCount).toBe(1);
 		expect(plan.ranges).toHaveLength(1);
+	});
+
+	it("usa la puntuación para separar la muletilla de la palabra normal", () => {
+		// Frases reales de una grabación nuestra, transcritas por Whisper.
+		const casos: [string, string[], string[]][] = [
+			["apertura", ["Bueno,", "hola", "a", "todos."], ["Bueno,"]],
+			["demostrativo", ["Este", "es", "un", "pequeño", "video,"], []],
+			["entre comas", ["Y,", "este,", "en", "caso", "de"], ["este,"]],
+			["entre comas", ["es,", "bueno,", "digamos", "que"], ["bueno,"]],
+			["entre comas", ["origen", "y,", "pues,", "podemos", "ver"], ["pues,"]],
+			[
+				"tras pregunta",
+				["Rafael,", "¿no?", "Bueno,", "está", "mi"],
+				["Bueno,"],
+			],
+			["demostrativo", ["ejemplo,", "este", "ticket", "que"], []],
+			["demostrativo", ["dentro", "de", "este", "listado,"], []],
+		];
+
+		for (const [nombre, textos, esperado] of casos) {
+			const transcript = createEditTranscript(
+				{
+					language_code: "es",
+					// Pegadas, como las entrega Whisper: sin pausas medibles.
+					words: textos.map((text, i) => ({
+						text,
+						start: i * 300,
+						end: i * 300 + 280,
+					})),
+				},
+				textos.length * 300 + 500,
+			);
+			const ids = getFillerWordIds(transcript.words, transcript.languageCode);
+			const quitadas = transcript.words
+				.filter((w) => ids.has(w.id))
+				.map((w) => w.text);
+			expect(quitadas, `${nombre}: ${textos.join(" ")}`).toEqual(esperado);
+		}
 	});
 
 	it("cuts 'o sea' as a single phrase", () => {

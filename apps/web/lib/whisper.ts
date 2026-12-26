@@ -144,6 +144,29 @@ export function whisperLanguageCode(reported: unknown): string | null {
 	return LANGUAGE_CODES[value] ?? null;
 }
 
+/**
+ * Whisper entrega las palabras sin puntuar, y la puntuación es justo lo que
+ * distingue una muletilla de la misma palabra en su uso normal: "Y, este, en
+ * caso de" frente a "este listado". El texto completo sí viene puntuado, así
+ * que se recorre en paralelo para devolverle a cada palabra el signo que la
+ * sigue.
+ */
+export function adjuntarPuntuacion(
+	palabras: readonly { word: string; start: number; end: number }[],
+	texto: string,
+) {
+	let cursor = 0;
+	return palabras.map((palabra) => {
+		const limpia = palabra.word.trim();
+		if (!limpia) return palabra;
+		const desde = texto.indexOf(limpia, cursor);
+		if (desde === -1) return { ...palabra, word: limpia };
+		cursor = desde + limpia.length;
+		const signo = /^[,.;:!?…]+/.exec(texto.slice(cursor, cursor + 3));
+		return { ...palabra, word: signo ? limpia + signo[0] : limpia };
+	});
+}
+
 type WhisperWord = { word?: unknown; start?: unknown; end?: unknown };
 
 type WhisperResponse = {
@@ -165,24 +188,25 @@ export function whisperResponseToEditResult(
 	response: WhisperResponse,
 	model: string,
 ): AssemblyAIEditResult {
-	const words = Array.isArray(response.words) ? response.words : [];
+	const crudas = Array.isArray(response.words) ? response.words : [];
+	const utiles = crudas.flatMap((word) => {
+		const text = typeof word.word === "string" ? word.word.trim() : "";
+		const start = seconds(word.start);
+		const end = seconds(word.end);
+		if (!text || start === null || end === null || end <= start) return [];
+		return [{ word: text, start, end }];
+	});
+	const texto = typeof response.text === "string" ? response.text : "";
+	const words = texto ? adjuntarPuntuacion(utiles, texto) : utiles;
 
 	return {
 		speech_model_used: model,
 		language_code: whisperLanguageCode(response.language),
-		words: words.flatMap((word) => {
-			const text = typeof word.word === "string" ? word.word.trim() : "";
-			const start = seconds(word.start);
-			const end = seconds(word.end);
-			if (!text || start === null || end === null || end <= start) return [];
-			return [
-				{
-					text,
-					start: Math.round(start * 1000),
-					end: Math.round(end * 1000),
-				},
-			];
-		}),
+		words: words.map((word) => ({
+			text: word.word,
+			start: Math.round(word.start * 1000),
+			end: Math.round(word.end * 1000),
+		})),
 	};
 }
 
